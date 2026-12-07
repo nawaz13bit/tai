@@ -131,6 +131,13 @@ is_wide_rule() {
     re_shell='^(regex:)?\^?(sh|bash|zsh|cmd|powershell|pwsh|python3?|node|ruby|perl|env|sudo|npx)(\.exe)?([[:space:]]|:|\\|\.|\*|\$|$)'
     if [[ "$r" =~ '^[^(]+\((.*)\)$' ]]; then inner="$(trim "${match[1]}")"; else return 0; fi   # no argument part: the whole tool
     [[ "$inner" =~ $re_any ]] && return 0
+    # Exception: an interpreter running ONE exact script file inside the project folder (no wildcards, no extra arguments).
+    if [[ "$inner" =~ '^(python3?|py|node)(\.exe)?[[:space:]]+"?([^[:space:]"*?<>|&;]+\.(py|js))"?$' ]]; then
+        local p="${match[3]}" full
+        [[ "$p" == /* ]] || p="$dir/$p"
+        full="${p:A}"
+        [[ -n "$full" && "$full" == "${dir%/}/"* ]] && return 1
+    fi
     [[ "$inner" =~ $re_shell ]] && return 0
     return 1
 }
@@ -302,6 +309,12 @@ else
             st=blocked
             reason="$target needed a permission that headless mode cannot ask for (a shell command, or a file write in read-only mode). Re-run with --allow <rule> for that command, or hand the task to another agent."
             [[ -n "$err" ]] && reason+=" Target said: $err"
+            # Offer a ready retry line (the caller shows it to the user and re-runs only after they confirm).
+            if [[ "$err" =~ 'cannot prompt for[[:space:]]*[:-]?[[:space:]]*`?([^`]+)' ]]; then
+                needed="$(trim "${match[1]%%$'\n'*}")"
+                [[ -n "$settings_flag" ]] && rule_hint="command($needed)" || rule_hint="Bash($needed)"
+                reason+=" Suggested retry (confirm with the user first; interpreter rules also need --allow-wide unless it is one exact script inside the project): --allow \"$rule_hint\""
+            fi
         else
             reason="exit code $code"
             [[ -z "$body" ]] && reason+=", no answer"

@@ -17,7 +17,7 @@ res="$(jq -c --argjson us "$us" '
     . as $d
     | $d.context_window.used_percentage as $ctx
     | $d.context_window.context_window_size as $win
-    | (if ($us.autoCompactWindow | type) == "number" and $win then ([100, 100 * $us.autoCompactWindow / $win] | min) else 95 end) as $at
+    | (if ($us.autoCompactWindow | type) == "number" then 92 else 95 end) as $at
     | ([$d.effort.level?, ($d.effort | strings?), $d.effort_level?] | map(select(type == "string" and . != "")) | .[0]) as $eff
     | ($d.workspace.project_dir // $d.workspace.current_dir) as $dir
     | {

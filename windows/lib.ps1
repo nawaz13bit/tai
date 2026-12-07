@@ -523,6 +523,8 @@ function Remove-Pane($slot) {
     Set-Content (Join-Path $script:stateRoot 'panes.count') ($count - 1)
     # Without a usable record Get-Rects rebuilds the rectangles by replaying the splits.
     if ($new) { Save-Rects $new } else { Remove-Item (Join-Path $script:stateRoot 'rects.json') -Force -ErrorAction SilentlyContinue }
+    # With 2+ panes left and no usable rectangles the layout is only a guess: the caller should probe it with Sync-Layout.
+    if (-not $new -and ($count - 1) -ge 2) { $script:layoutNeedsProbe = $true }
     foreach ($ext in 'pane', 'assign', 'json', 'close', 'exit') {
         Remove-Item (Join-Path $script:stateRoot "slot$slot.$ext") -Force -ErrorAction SilentlyContinue
     }
@@ -533,13 +535,19 @@ function Remove-Pane($slot) {
 # wt cannot rotate a split, but move-pane to a new tab and back re-splits the pane along the long side
 # (in a test window the moved pane landed on the left; focus order follows the left-to-right order, so the saved
 # rectangles stay valid and Sync-Layout reads back which slot is where). Returns $true when it changed anything.
-function Optimize-Layout {
+function Test-LayoutStacked {
     if ((Get-PaneCount) -ne 2) { return $false }
     $rects = Get-Rects 2
     if ($rects.Count -ne 2 -or [math]::Abs($rects[0][0] - $rects[1][0]) -gt 0.001) { return $false }   # already side by side
     $b = Get-Bounds $rects 0 1
     $cells = Get-WindowCells
-    if ($b[2] * $cells[0] / 2 -lt $script:minCols) { return $false }
+    return ($b[2] * $cells[0] / 2 -ge $script:minCols)
+}
+
+function Optimize-Layout {
+    if (-not (Test-LayoutStacked)) { return $false }
+    $rects = Get-Rects 2
+    $b = Get-Bounds $rects 0 1
     $steps = @(Get-PlaceSteps 2) + 'move-pane -t 1'
     Invoke-Wt $steps -Wait
     Start-Sleep -Milliseconds 500
@@ -592,11 +600,19 @@ function Sync-Layout($only = $null) {
     # With $only (places), just those are probed; the others keep their saved slot.
     $found = @(Get-Layout $count)
     $probe = if ($only) { @($only) } else { @(1..$count) }
+    $prevTitle = $null
     foreach ($place in $probe) {
         Invoke-Wt (Get-PlaceSteps $place) -Wait
-        Start-Sleep -Milliseconds 500
-        $t = Get-FocusedTitle
+        # Poll until the window title shows a pane other than the one probed before (usually ~100 ms), not a fixed 500 ms.
         $byName = Get-SlotNames
+        $t = $null
+        for ($try = 0; $try -lt 14; $try++) {
+            Start-Sleep -Milliseconds 60
+            $t = Get-FocusedTitle
+            if ($t -and $t -ne $prevTitle -and ($t -match '^pane (\d)$' -or $null -ne $byName[$t])) { break }
+        }
+        if ($t -and $t -eq $prevTitle) { return $false }   # title never changed: the focus move did not land, so the probe is unreliable
+        $prevTitle = $t
         if ($t -match '^pane (\d)$') { $found[$place - 1] = [int]$Matches[1] }
         elseif ($t -and $null -ne $byName[$t]) { $found[$place - 1] = [int]$byName[$t] }
         else { return $false }

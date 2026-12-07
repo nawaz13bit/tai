@@ -38,7 +38,9 @@ if ((Test-Path $userSettings) -and $window) {
     $acw = $null
     try { $acw = (Get-UserSettings).autoCompactWindow } catch { }
     if ($acw -is [int] -or $acw -is [long] -or $acw -is [double]) {
-        $compactAt = [math]::Min(100, 100 * $acw / $window)
+        # Claude Code reports used_percentage against the compaction window itself, and compaction fires a little
+        # before 100% (seen at ~367k of 400k), so count down to ~92%, independent of the model's full window.
+        $compactAt = 92
     }
 }
 # Effort: use what Claude Code reports if present, else the user's configured level.

@@ -67,6 +67,14 @@ function Test-WideRule($rule) {
     $inner = if ($r -match '^[^(]+\((.*)\)$') { $Matches[1].Trim() } else { $null }
     if ($null -eq $inner) { return $true }                                    # no argument part: the whole tool
     if ($inner -match '^(regex:)?(\.\*|\*+|\^?\.\*\$?|:\*)?$') { return $true }  # empty, *, .*, regex:.*
+    # Exception: an interpreter running ONE exact script file inside the project folder (no wildcards, no extra arguments), e.g. command(python art\make.py).
+    if ($inner -match '^(python3?|py|node)(\.exe)?\s+"?([^\s"*?<>|&;]+\.(py|js))"?$') {
+        try {
+            $p = $Matches[3]
+            $full = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($p)) { $p } else { Join-Path $dir $p }))
+            if ($full.StartsWith($dir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { return $false }
+        } catch { }
+    }
     if ($inner -match '^(regex:)?\^?(sh|bash|zsh|cmd|powershell|pwsh|python3?|node|ruby|perl|env|sudo|npx)(\.exe)?(\s|:|\\|\.|\*|\$|$)') { return $true }  # a shell or interpreter, with any arguments
     return $false
 }
@@ -297,6 +305,12 @@ try {
             if ($err -match 'cannot prompt for') {
                 $status = 'blocked'
                 $reason = "$Target needed a permission that headless mode cannot ask for (a shell command, or a file write in read-only mode). Re-run with -Allow <rule> for that command, or hand the task to another agent." + $(if ($err) { " Target said: $err" } else { '' })
+                # Offer a ready retry line (the caller shows it to the user and re-runs only after they confirm).
+                $needed = if ($err -match 'cannot prompt for\s*[:\-]?\s*`?([^`\r\n]+?)`?\s*$') { $Matches[1].Trim() } else { '' }
+                if ($needed) {
+                    $ruleHint = if ($cfg.settingsFlag) { "command($needed)" } else { "Bash($needed)" }
+                    $reason += " Suggested retry (confirm with the user first; interpreter rules also need -AllowWide unless it is one exact script inside the project): -Allow `"$ruleHint`""
+                }
             } else {
                 $reason = "exit code $($proc.ExitCode)" + $(if (-not $body) { ', no answer' } else { '' }) + $(if ($err) { ": $err" } else { '' })
             }

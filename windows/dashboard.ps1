@@ -1207,6 +1207,9 @@ $lastOpenCheck = [datetime]::MinValue
 $savedOpen = $null
 $pendingOpen = $null
 $pendingSince = [datetime]::MinValue
+$pendingReshape = $false
+$lastReshapeCheck = [datetime]::MinValue
+$script:layoutNeedsProbe = $false
 $lastDraw = [datetime]::MinValue
 $lastPaneCheck = [datetime]::MinValue
 $dirty = $true
@@ -1251,10 +1254,24 @@ while ($true) {
             }
         }
         if ($closedNow.Count) {
-            # Once per batch of closes: reshape for the open panes, then read every place back so the layout matches the screen.
-            $label = $closedNow -join ', '
+            # The saved layout was already updated by Remove-Pane; moving focus around to re-read it is only needed when
+            # that record was unusable or two panes are stacked. Otherwise nothing touches focus, so typing is never interrupted.
+            $closeLabel = $closedNow -join ', '
+            if ($script:layoutNeedsProbe -or (Test-LayoutStacked)) { $pendingReshape = $true; $message = "Pane $closeLabel closed; layout fix runs when the dashboard has focus" }
+            else { $message = "Pane $closeLabel closed" }
+            $dirty = $true
+        }
+    }
+
+    # Reshape / re-read needs focus moves, so it waits until the dashboard itself has focus (never while you type in a pane).
+    if ($pendingReshape -and ((Get-Date) - $lastReshapeCheck).TotalSeconds -ge 1) {
+        $lastReshapeCheck = Get-Date
+        $ft = Get-FocusedTitle
+        if ($ft -match '^dashboard') {
+            $pendingReshape = $false
             $reshaped = Optimize-Layout
-            $message = if (Sync-Layout) { if ($reshaped) { "Pane $label closed, panes reshaped" } else { "Pane $label closed, layout re-read" } } else { "Pane $label closed (press R to re-read the layout)" }
+            $script:layoutNeedsProbe = $false
+            $message = if (Sync-Layout) { if ($reshaped) { 'Panes reshaped' } else { 'Layout re-read' } } else { 'Layout changed (press R to re-read it)' }
             [void](Focus-Dashboard)
             $dirty = $true
         }
