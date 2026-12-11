@@ -83,7 +83,8 @@ while ($true) {
         Start-Sleep -Seconds 4
         continue
     }
-    Push-Location -LiteralPath $job.path
+    # Start in the folder's real on-disk casing: the agent's per-folder history is keyed by the exact path string.
+    Push-Location -LiteralPath (Get-DiskCasePath $job.path)
     $env:TAI_PROJECT_DIR = $job.path
     $env:TAI_AGENT = $agent
     # Where an agent finds `tai delegate` (hand a task to another agent CLI).
@@ -118,7 +119,19 @@ while ($true) {
             $exe = Get-AgentExe $agent
             $sflag = @(if (Get-AgentSettingsFlag $agent) { Get-AgentSettingsFlag $agent; $settings })
             $argv = @(Get-AgentArgs $agent 'resume' $job.name) + $sflag + @(Get-DelegateHintArgs $agent 'resume')
+            $rid = ''
+            if ($agent -eq 'claude') {
+                # Resume the newest conversation that has messages, not the newest (possibly empty) file.
+                $rid = Get-ClaudeResumeId $job.path
+                if ($rid) { $argv = @($argv | ForEach-Object { if ($_ -eq '--continue') { '--resume'; $rid } else { $_ } }) }
+            }
             & $exe @argv
+            # That conversation may be running elsewhere (a background session) and refuse to open twice: open a copy.
+            if ($rid -and $LASTEXITCODE -ne 0 -and $clock.Elapsed.TotalSeconds -lt 3 -and -not (Test-Path $closeFlag)) {
+                Write-Host 'That conversation is already open elsewhere - opening a copy of it.' -ForegroundColor Yellow
+                $clock.Restart()
+                & $exe @($argv + '--fork-session')
+            }
             # Nothing to continue (new project): the command fails fast, so start a fresh session.
             # Skipped when the dashboard closed it on purpose.
             if ($LASTEXITCODE -ne 0 -and $clock.Elapsed.TotalSeconds -lt 3 -and -not (Test-Path $closeFlag)) {

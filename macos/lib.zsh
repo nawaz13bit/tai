@@ -41,6 +41,20 @@ agent_args() {   # agent mode(resume|fresh) project-name
         '.[$a] // {} | ((.args // []) + (.[$m] // []))[] | gsub("\\{name\\}"; $n)' "$REGISTRY")"} )
 }
 
+# Prints the newest Claude conversation id in a folder that has a real user message (nothing when there is none).
+# `claude --continue` takes the newest file even when it is an empty shell (opened and closed, /clear, remote-control
+# stub), which reopens a blank chat.
+claude_resume_id() {   # project-path
+    local dir f
+    dir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/$(printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g')"
+    [[ -d "$dir" ]] || return 0
+    for f in $(ls -t "$dir"/*.jsonl 2>/dev/null | head -15); do
+        if grep -E '"type":"user".{0,40}"content":"' "$f" 2>/dev/null | grep -vqE '"content":"<(local-command|command-name)'; then
+            f="${f:t}"; print -r -- "${f%.jsonl}"; return 0
+        fi
+    done
+}
+
 # Tells an agent about `tai delegate` through its own launch flag (registry field "delegateHint": flag, file, value, suffix,
 # resumeArgs). Fills HINT with extra launch arguments (empty when the CLI has no field or there is no target to hand work to).
 # The text is written to generated/delegate-hint-<agent>.md on every launch, because the target list follows what is installed.

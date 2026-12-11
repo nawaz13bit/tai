@@ -24,6 +24,15 @@ start_agent() {   # resume|fresh
     agent_env "$agent"
     set_agent_account_env "$agent" "$(project_account "$path" "$agent")"   # read each launch, so U + restart picks it up
     agent_args "$agent" "$1" "$name"   # fills ARGV from agents.json
+    RID=""
+    if [[ "$agent" == claude && "$1" == resume ]]; then
+        # Resume the newest conversation that has messages, not the newest (possibly empty) file.
+        local i; RID="$(claude_resume_id "$path")"
+        if [[ -n "$RID" ]]; then
+            for i in "${!ARGV[@]}"; do [[ "${ARGV[$i]}" == --continue ]] && { ARGV[$i]=--resume; ARGV=("${ARGV[@]:0:$((i+1))}" "$RID" "${ARGV[@]:$((i+1))}"); break; }; done
+            [[ -n "$FORK" ]] && ARGV+=(--fork-session)
+        fi
+    fi
     delegate_hint_args "$agent" "$1"   # fills HINT: tells the agent about tai delegate (if its CLI supports it)
     ARGV+=("${HINT[@]}")
     # Agents run slightly niced so the dashboard, tmux and the terminal stay responsive when the machine is busy
@@ -88,8 +97,16 @@ while true; do
     export TAI_AGENT="$agent"
     clear
     SECONDS=0
+    FORK=""
     start_agent resume
     status=$?
+    # That conversation may be running elsewhere (a background session) and refuse to open twice: open a copy.
+    if [[ -n "$RID" ]] && ((status != 0 && SECONDS < 3)); then
+        echo "That conversation is already open elsewhere - opening a copy of it."
+        SECONDS=0; FORK=1
+        start_agent resume
+        status=$?
+    fi
     # Nothing to continue (new project): the command fails fast, so start a fresh session.
     if ((status != 0 && SECONDS < 3)); then
         echo "No earlier conversation to continue (or it failed to load) - starting a new one."

@@ -751,6 +751,23 @@ function Get-AgentArgs($name, $mode, $projName) {
     return $out
 }
 
+# Newest Claude conversation in a folder that has at least one user message. `claude --continue` takes the newest
+# file even when it is an empty shell (opened and closed, /clear, remote-control stub), which reopens a blank chat.
+# Returns the session id, or '' when there is none (or the history can't be read).
+function Get-ClaudeResumeId($path) {
+    try {
+        $cfg = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { Join-Path $env:USERPROFILE '.claude' }
+        $key = (Get-DiskCasePath $path) -replace '[^A-Za-z0-9]', '-'
+        $dir = Join-Path $cfg "projects\$key"
+        if (-not (Test-Path -LiteralPath $dir)) { return '' }
+        $files = @(Get-ChildItem -LiteralPath $dir -Filter '*.jsonl' -File -ErrorAction Stop | Sort-Object LastWriteTime -Descending | Select-Object -First 15)
+        foreach ($f in $files) {
+            if (Select-String -LiteralPath $f.FullName -Pattern '"type":"user".{0,40}"content":"(?!<local-command|<command-name)' -Quiet) { return $f.BaseName }
+        }
+    } catch { }
+    return ''
+}
+
 # Extra flag that makes Claude read the dashboard's settings file (empty for the other CLIs).
 function Get-AgentSettingsFlag($name) { [string](Get-Registry).$name.settingsFlag }
 
@@ -1047,6 +1064,24 @@ function Add-Projects($projects, $paths, $customName) {
 }
 
 function Get-NormPath($path) { $path.Replace('/', '\').TrimEnd('\').ToLower() }
+
+# The folder path with the casing it has on disk. Claude keys its conversation history by the exact cwd string, so
+# C:\users\me\x and C:\Users\me\x would be two different histories and --continue would find the wrong one (or none).
+function Get-DiskCasePath($path) {
+    try {
+        $full = [IO.Path]::GetFullPath(([string]$path).Replace('/', '\')).TrimEnd('\')
+        $root = [IO.Path]::GetPathRoot($full)
+        $cur = $root.ToUpper()
+        $rest = $full.Substring($root.Length)
+        if (-not $rest) { return $cur }
+        foreach ($part in $rest.Split('\')) {
+            $hit = @([IO.Directory]::GetFileSystemEntries($cur, $part))
+            if ($hit.Count -ne 1) { return [string]$path }   # not found or ambiguous: leave as given
+            $cur = $hit[0]
+        }
+        return $cur
+    } catch { return [string]$path }
+}
 
 # File-name-safe key for a project directory: readable prefix plus a hash, so C:\a-b and C:\a_b differ.
 function Get-StateKey($dir) {
